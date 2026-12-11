@@ -173,6 +173,17 @@ uvx ruff check . && uvx ruff format --check .
 
 Tests use an HTTP test double; they never contact the real API.
 
+## Releasing
+
+Releases use PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
+(`.github/workflows/publish.yml`): no API token is stored anywhere.
+
+- Dry run: Actions → *Publish* → *Run workflow*, tag `vX.Y.Z`, target `testpypi`.
+- Release: bump `version` in `pyproject.toml`, update `CHANGELOG.md`, then
+  `git tag vX.Y.Z && git push origin vX.Y.Z` — the tag publishes to PyPI.
+
+The workflow fails if the tag does not match the version in `pyproject.toml`.
+
 ## Po polsku
 
 Klient API POL-on 2 (OPI): logowanie hasłem i kodem OTP do MCL OPI, refresh
