@@ -10,9 +10,11 @@ Quick start::
     client = PolonClient(token, institution=inst.id)
     for employee in client.employees():
         ...
+
+Command line: ``polon2 --help``.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 from .auth import (  # noqa: E402
     CLIENT_ID,
@@ -47,6 +49,7 @@ from .identity import IDENTITY_KEYS, strip_identity_data  # noqa: E402
 from .resources import (  # noqa: E402
     ARTISTIC_ACHIEVEMENTS,
     EMPLOYEES,
+    PATENT_TYPES,
     PATENTS,
     PROJECTS,
     RESOURCES,
@@ -64,6 +67,7 @@ __all__ = [
     "ENVIRONMENTS",
     "IDENTITY_KEYS",
     "PATENTS",
+    "PATENT_TYPES",
     "PROD",
     "PROJECTS",
     "RESOURCES",

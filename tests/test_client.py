@@ -10,6 +10,7 @@ from polon2_client import (
     PolonClient,
     PolonConnectionError,
     PolonFormatError,
+    PolonHTTPError,
     PolonPermissionError,
     PolonReloginRequired,
     Token,
@@ -292,7 +293,7 @@ def test_records_by_name_and_record_id():
         "patents",
         "artistic-achievements",
     }
-    assert [r.name for r in RESOURCES.values() if r.verified] == ["employees"]
+    assert all(r.verified for r in RESOURCES.values())
 
 
 def test_parse_page_formats():
@@ -318,3 +319,133 @@ def test_parse_page_formats():
         parse_page({"_embedded": {"a": [], "b": []}})
     with pytest.raises(PolonFormatError):
         parse_page("text")
+
+
+def test_listing_methods_accept_filters():
+    s = FakeSession(token_response(), FakeResponse(200, {"page": {"totalPages": 0}}))
+    assert list(_client(s).employees({"surname": "Nowak"}, page_size=5)) == []
+    assert s.api_calls[0]["params"] == {"surname": "Nowak", "page": 0, "size": 5}
+
+
+EMPLOYEE = "00000000-0000-4000-8000-0000000000e1"
+
+
+@pytest.mark.parametrize(
+    ("call", "path", "with_institution"),
+    [
+        (lambda c: c.current_user(), "/users-api/currentuser/basicdata", False),
+        (
+            lambda c: c.employee(EMPLOYEE),
+            f"/employees-api/v2.1/employee/{EMPLOYEE}/details",
+            True,
+        ),
+        (
+            lambda c: c.employments(EMPLOYEE),
+            f"/employees-api/v1.1/employee/{EMPLOYEE}/employments/forInstitution",
+            True,
+        ),
+        (
+            lambda c: c.employments(EMPLOYEE, all_institutions=True),
+            f"/employees-api/v1.1/employee/{EMPLOYEE}/employments/forAllInstitutions",
+            True,
+        ),
+        (
+            lambda c: c.archive_employments(EMPLOYEE),
+            f"/employees-api/v1.0/employee/{EMPLOYEE}/archiveEmployments",
+            True,
+        ),
+        (
+            lambda c: c.degrees_and_titles(EMPLOYEE),
+            f"/employees-api/v2.0/employee/{EMPLOYEE}/allDegreesAndTitles",
+            True,
+        ),
+        (
+            lambda c: c.discipline_statements(EMPLOYEE),
+            f"/employees-api/v1.1/employee/{EMPLOYEE}/actualDisciplineStatements",
+            True,
+        ),
+        (
+            lambda c: c.discipline_statements(EMPLOYEE, archive=True),
+            f"/employees-api/v1.1/employee/{EMPLOYEE}/archiveDisciplineStatements",
+            True,
+        ),
+        (
+            lambda c: c.managerial_functions(EMPLOYEE, archive=True),
+            f"/employees-api/v3.0/employee/{EMPLOYEE}/managerialFunction/archive",
+            True,
+        ),
+        (lambda c: c.project("p1"), "/projects-api/projects/project/p1", True),
+        (
+            lambda c: c.patent("x1", "UTILITY_MODEL_TYPE"),
+            "/patents-api/patents/utility-model/x1",
+            True,
+        ),
+        (lambda c: c.artistic_achievement("a1"), "/arts-api/v1.1/achievement/a1", True),
+    ],
+)
+def test_single_record_methods(call, path, with_institution):
+    s = FakeSession(token_response(), FakeResponse(200, {"ok": 1}))
+    assert call(_client(s)) == {"ok": 1}
+    (api,) = s.api_calls
+    assert api["method"] == "GET"
+    assert api["url"] == "https://polon2.opi.org.pl" + path
+    assert ("institution" in api["headers"]) is with_institution
+
+
+def test_record_id_is_one_path_segment():
+    s = FakeSession(token_response(), FakeResponse(200, {}))
+    _client(s).project("../../users-api/x")
+    assert s.api_calls[0]["url"].endswith("/projects/project/..%2F..%2Fusers-api%2Fx")
+    with pytest.raises(ValueError):
+        _client(FakeSession()).project("  ")
+
+
+def test_patent_detects_type():
+    not_found = FakeResponse(404, {"status": 404})
+    s = FakeSession(token_response(), not_found, FakeResponse(200, {"id": "x1"}))
+    assert _client(s).patent("x1") == {"id": "x1"}
+    assert [c["url"].rsplit("/", 2)[-2] for c in s.api_calls] == [
+        "invention",
+        "utility-model",
+    ]
+
+    s = FakeSession(token_response(), not_found, not_found, not_found)
+    with pytest.raises(PolonHTTPError) as e:
+        _client(s).patent("x1")
+    assert e.value.status_code == 404
+
+    s = FakeSession(token_response(), FakeResponse(403, {}))
+    with pytest.raises(PolonPermissionError):
+        _client(s).patent("x1")
+
+    with pytest.raises(ValueError):
+        _client(FakeSession()).patent("x1", "NOPE")
+
+
+def test_patent_statements_joins_employees_and_phd_students():
+    s = FakeSession(
+        token_response(),
+        FakeResponse(200, [{"employeeId": "e1"}]),
+        FakeResponse(200, [{"phdStudentId": "d1"}]),
+    )
+    assert _client(s).patent_statements("x1") == [
+        {"employeeId": "e1"},
+        {"phdStudentId": "d1"},
+    ]
+    assert s.api_calls[1]["url"].endswith("/patents-api/statement/x1/phdStudent")
+
+    s = FakeSession(token_response(), FakeResponse(200, {"oops": 1}))
+    with pytest.raises(PolonFormatError):
+        _client(s).patent_statements("x1")
+
+
+def test_disciplines_dictionary():
+    s = FakeSession(token_response(), FakeResponse(200, [{"code": "DS010101"}]))
+    assert _client(s).disciplines("NEW") == [{"code": "DS010101"}]
+    (api,) = s.api_calls
+    assert api["params"] == {"classificationType": "NEW"}
+    assert "institution" not in api["headers"]
+
+    s = FakeSession(token_response(), FakeResponse(200, {}))
+    with pytest.raises(PolonFormatError):
+        _client(s).disciplines()

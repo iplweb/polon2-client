@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -33,6 +34,7 @@ from .exceptions import (
 from .resources import (
     ARTISTIC_ACHIEVEMENTS,
     EMPLOYEES,
+    PATENT_TYPES,
     PATENTS,
     PROJECTS,
     Resource,
@@ -130,6 +132,14 @@ def parse_page(response: Any) -> tuple[list, int | None, int | None]:
     return items, total_pages, total_items
 
 
+def _id(value: Any) -> str:
+    """A record identifier made safe for use as one URL path segment."""
+    text = str(value).strip()
+    if not text:
+        raise ValueError("Empty record identifier.")
+    return quote(text, safe="")
+
+
 class PolonClient:
     """Client of the POL-on 2 API for one account and (optionally) one
     institution.
@@ -143,8 +153,12 @@ class PolonClient:
     :param environment: ``"prod"`` (default) or ``"demo"``; when ``token``
         is a :class:`Token`, defaults to the token's environment,
     :param on_token_refresh: called with the new :class:`Token` after every
-        refresh. MCL may issue a **new refresh token** on refresh — store it
-        instead of the old one, or the next login will be required sooner,
+        refresh. MCL OPI **rotates refresh tokens**: every refresh returns a
+        new one and invalidates the old one, and using an old refresh token
+        again revokes the whole session (checked on production). Store the
+        new token at once, and never refresh the same token from two
+        processes or threads at the same time — serialise refreshes (e.g.
+        with a lock) and re-read the stored token before refreshing,
     :param timeout: ``requests`` timeout, default ``(10, 120)`` seconds,
     :param session: a ``requests.Session`` to use (e.g. for retries or tests).
     """
@@ -379,34 +393,188 @@ class PolonClient:
         return self.get("employees-api/v1.0/getMainInstitution")
 
     def records(
-        self, resource: str | Resource, *, page_size: int = DEFAULT_PAGE_SIZE
+        self,
+        resource: str | Resource,
+        params: dict | None = None,
+        *,
+        page_size: int = DEFAULT_PAGE_SIZE,
     ) -> Iterator[dict]:
         """All records of a resource by name (see
-        :data:`~polon2_client.resources.RESOURCES`)."""
-        return self.iter_items(get_resource(resource), page_size=page_size)
+        :data:`~polon2_client.resources.RESOURCES`), optionally filtered with
+        the endpoint's query ``params``."""
+        return self.iter_items(get_resource(resource), params, page_size=page_size)
 
-    def employees(self, *, page_size: int = DEFAULT_PAGE_SIZE) -> Iterator[dict]:
+    def employees(
+        self, params: dict | None = None, *, page_size: int = DEFAULT_PAGE_SIZE
+    ) -> Iterator[dict]:
         """Employees of the institution
         (``employees-api/v2.0/employees/find``). **Verified on production.**
+
+        ``params`` are the endpoint's filters, e.g. ``{"surname": "Nowak"}``,
+        ``{"employmentPeriod": "EMPLOYMENT_PERIOD", "employmentFrom":
+        "2022-01-01", "employmentTo": "2025-12-31"}``.
 
         Records contain PESEL and identity document numbers — see
         :func:`~polon2_client.strip_identity_data`.
         """
-        return self.iter_items(EMPLOYEES, page_size=page_size)
+        return self.iter_items(EMPLOYEES, params, page_size=page_size)
 
-    def projects(self, *, page_size: int = DEFAULT_PAGE_SIZE) -> Iterator[dict]:
-        """Research projects (``projects-api/projects/v2``).
-        From the OpenAPI spec, **not yet verified on production**."""
-        return self.iter_items(PROJECTS, page_size=page_size)
+    def projects(
+        self, params: dict | None = None, *, page_size: int = DEFAULT_PAGE_SIZE
+    ) -> Iterator[dict]:
+        """Research projects (``projects-api/projects/v2``). Filters: e.g.
+        ``projectTitle``, ``projectNumber``, ``implementationDateFrom``.
+        **Verified on production.**"""
+        return self.iter_items(PROJECTS, params, page_size=page_size)
 
-    def patents(self, *, page_size: int = DEFAULT_PAGE_SIZE) -> Iterator[dict]:
-        """Patents (``patents-api/patents``).
-        From the OpenAPI spec, **not yet verified on production**."""
-        return self.iter_items(PATENTS, page_size=page_size)
+    def patents(
+        self, params: dict | None = None, *, page_size: int = DEFAULT_PAGE_SIZE
+    ) -> Iterator[dict]:
+        """Patents, utility models and plant breeders' rights
+        (``patents-api/patents``). Filters: e.g. ``productTitle``,
+        ``patentType``, ``publicationDateFrom``. **Verified on production.**"""
+        return self.iter_items(PATENTS, params, page_size=page_size)
 
     def artistic_achievements(
-        self, *, page_size: int = DEFAULT_PAGE_SIZE
+        self, params: dict | None = None, *, page_size: int = DEFAULT_PAGE_SIZE
     ) -> Iterator[dict]:
         """Artistic achievements (``arts-api/v1.0/artisticAchievements/find``).
-        From the OpenAPI spec, **not yet verified on production**."""
-        return self.iter_items(ARTISTIC_ACHIEVEMENTS, page_size=page_size)
+        Filters: e.g. ``title``, ``lastName``, ``achievementYear``.
+        **Verified on production.**"""
+        return self.iter_items(ARTISTIC_ACHIEVEMENTS, params, page_size=page_size)
+
+    # --- Single records (all read-only GET requests) ---
+
+    def current_user(self) -> Any:
+        """Basic data of the logged-in account
+        (``users-api/currentuser/basicdata``: ``data.username``, names,
+        e-mail). **Verified on production.**"""
+        return self.get("users-api/currentuser/basicdata", institution=False)
+
+    def employee(self, employee_id: str) -> Any:
+        """Employee details (``employees-api/v2.1/employee/<id>/details``):
+        personal data, ORCID, degree. ``employee_id`` is the ``employeeId``
+        of an :meth:`employees` record. **Verified on production.**
+
+        Contains identity data — see :func:`~polon2_client.strip_identity_data`.
+        """
+        return self.get(f"employees-api/v2.1/employee/{_id(employee_id)}/details")
+
+    def employments(self, employee_id: str, *, all_institutions: bool = False) -> Any:
+        """Employments of an employee in this institution, or in all
+        institutions (``employees-api/v1.1/employee/<id>/employments/
+        forInstitution`` / ``forAllInstitutions``; a list). **Verified on
+        production.**"""
+        scope = "forAllInstitutions" if all_institutions else "forInstitution"
+        return self.get(
+            f"employees-api/v1.1/employee/{_id(employee_id)}/employments/{scope}"
+        )
+
+    def archive_employments(self, employee_id: str) -> Any:
+        """Past employments in all institutions
+        (``employees-api/v1.0/employee/<id>/archiveEmployments``:
+        ``instArchiveEmployments`` + ``otherArchiveEmployments``).
+        **Verified on production.**"""
+        return self.get(
+            f"employees-api/v1.0/employee/{_id(employee_id)}/archiveEmployments"
+        )
+
+    def degrees_and_titles(self, employee_id: str) -> Any:
+        """Professional titles, academic degrees and titles from POL-on 1 and 2
+        (``employees-api/v2.0/employee/<id>/allDegreesAndTitles``:
+        ``myInstitutionDegreesAndTitles`` + ``otherInstitutionsDegreesAndTitles``).
+        **Verified on production.**"""
+        return self.get(
+            f"employees-api/v2.0/employee/{_id(employee_id)}/allDegreesAndTitles"
+        )
+
+    def discipline_statements(self, employee_id: str, *, archive: bool = False) -> Any:
+        """Discipline statements (disciplines and their shares of working time)
+        — current or archived (``employees-api/v1.1/employee/<id>/
+        actualDisciplineStatements`` / ``archiveDisciplineStatements``:
+        ``myInstDisciplineStatement`` + ``otherInstDisciplineStatements``).
+        **Verified on production.**"""
+        kind = "archive" if archive else "actual"
+        return self.get(
+            f"employees-api/v1.1/employee/{_id(employee_id)}/{kind}DisciplineStatements"
+        )
+
+    def managerial_functions(self, employee_id: str, *, archive: bool = False) -> Any:
+        """Managerial functions — current or archived
+        (``employees-api/v3.0/employee/<id>/managerialFunction/actual`` /
+        ``archive``). **Verified on production** (``actual``)."""
+        kind = "archive" if archive else "actual"
+        return self.get(
+            f"employees-api/v3.0/employee/{_id(employee_id)}/managerialFunction/{kind}"
+        )
+
+    def project(self, project_id: str) -> Any:
+        """Project details (``projects-api/projects/project/<id>``).
+        **Verified on production.**"""
+        return self.get(f"projects-api/projects/project/{_id(project_id)}")
+
+    def patent(self, patent_id: str, patent_type: str | None = None) -> Any:
+        """Details of a patent, utility model or plant breeder's right.
+
+        ``patent_type`` is the record's ``patentType`` (``INVENTION_TYPE``,
+        ``UTILITY_MODEL_TYPE``, ``PLANT_TYPE``); when ``None``, the three
+        detail endpoints are tried in turn until one does not answer 404.
+        **Verified on production** (invention).
+
+        :raises PolonHTTPError: HTTP 404 if no endpoint knows the record.
+        """
+        if patent_type is not None:
+            try:
+                path = PATENT_TYPES[patent_type]
+            except KeyError:
+                raise ValueError(
+                    f"Unknown patent type {patent_type!r}; known: "
+                    + ", ".join(PATENT_TYPES)
+                ) from None
+            return self.get(f"{path}/{_id(patent_id)}")
+        last = None
+        for path in PATENT_TYPES.values():
+            try:
+                return self.get(f"{path}/{_id(patent_id)}")
+            except PolonHTTPError as e:
+                if e.status_code != 404 or isinstance(e, PolonPermissionError):
+                    raise
+                last = e
+        raise last
+
+    def patent_statements(self, patent_id: str) -> list:
+        """Discipline statements of the employees and doctoral candidates who
+        are creators of a patent (``patents-api/statement/<id>/employee`` and
+        ``/phdStudent``, joined). Records contain ``peselOrDocumentNumber``.
+        **Verified on production.**"""
+        result = []
+        for who in ("employee", "phdStudent"):
+            data = self.get(f"patents-api/statement/{_id(patent_id)}/{who}")
+            if not isinstance(data, list):
+                raise PolonFormatError(
+                    f"Expected a list of statements from patents-api ({who})."
+                )
+            result.extend(data)
+        return result
+
+    def artistic_achievement(self, achievement_id: str) -> Any:
+        """Artistic achievement details
+        (``arts-api/v1.1/achievement/<id>``). From the OpenAPI spec (the
+        endpoint answers on production; no record was available to check
+        the response)."""
+        return self.get(f"arts-api/v1.1/achievement/{_id(achievement_id)}")
+
+    def disciplines(self, classification: str | None = None) -> list:
+        """Dictionary of scientific disciplines with their domains
+        (``employees-api/v1.1/public/dictionary/disciplines``; optional
+        ``classificationType``: ``NEW``, ``CKSST``, ``HISTORICAL``).
+        **Verified on production.**"""
+        params = {"classificationType": classification} if classification else None
+        data = self.get(
+            "employees-api/v1.1/public/dictionary/disciplines",
+            params,
+            institution=False,
+        )
+        if not isinstance(data, list):
+            raise PolonFormatError("Expected a list of disciplines.")
+        return data

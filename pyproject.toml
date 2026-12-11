@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "polon2-client"
 dynamic = ["version"]
-description = "Client for the POL-on 2 API (Polish higher-education and science information system, OPI): login with OTP, token refresh, paging, employees/projects/patents/artistic achievements."
+description = "Client for the POL-on 2 API (Polish higher-education and science information system, OPI): login with OTP, token refresh, paging, employees/projects/patents/artistic achievements, and the `polon2` command line tool."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -26,10 +26,17 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
-dependencies = ["requests>=2.28"]
+dependencies = [
+    "requests>=2.28",
+    # Command line tool (`polon2`). Both are already in BPP's lock file.
+    "click>=8.1",
+    "rich>=13",
+]
 
 [project.scripts]
 polon2 = "polon2_client.cli:main"
+# So that `uvx polon2-client` works without --from.
+polon2-client = "polon2_client.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/iplweb/polon2-client"

@@ -235,8 +235,11 @@ def refresh(
 ) -> Token:
     """Get a new access token using a refresh token.
 
-    The server may return a **new** refresh token — always store the one
-    from the returned :class:`Token` instead of the old one.
+    MCL OPI returns a **new** refresh token and invalidates the old one;
+    using the old one again revokes the whole session (the user has to log
+    in with an OTP code again). Always store the token from the returned
+    :class:`Token` before anything else, and do not refresh the same token
+    concurrently.
 
     :raises PolonReloginRequired: the refresh token is empty, expired or
         revoked — log in again.

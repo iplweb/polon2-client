@@ -47,33 +47,43 @@ EMPLOYEES = Resource(
     description="Employees (employees-api)",
 )
 
-#: Research projects (projects-api). Per the OpenAPI specification, **not yet
-#: verified on production**; the spec does not describe the response, hence
-#: several identifier candidates.
+#: Research projects (projects-api). **Verified on production** (HTTP 200,
+#: HAL ``_embedded.projectListItems`` + ``page``; records have ``id``).
 PROJECTS = Resource(
     "projects",
     "projects-api/projects/v2",
     ("projectId", "id", "uuid"),
+    verified=True,
     description="Research projects (projects-api)",
 )
 
-#: Patents and other industrial property protection (patents-api). Per the
-#: OpenAPI specification, **not yet verified on production**.
+#: Patents, utility models and plant breeders' rights (patents-api).
+#: **Verified on production** (HTTP 200, HAL ``_embedded.patentListItems``
+#: + ``page``; records have ``id`` and ``patentType``).
 PATENTS = Resource(
     "patents",
     "patents-api/patents",
     ("id",),
+    verified=True,
     description="Patents (patents-api)",
 )
 
-#: Artistic achievements (arts-api). Per the OpenAPI specification, **not yet
-#: verified on production**.
+#: Artistic achievements (arts-api). **Verified on production** (HTTP 200,
+#: ``content`` + ``total`` + ``pageable``).
 ARTISTIC_ACHIEVEMENTS = Resource(
     "artistic-achievements",
     "arts-api/v1.0/artisticAchievements/find",
     ("achievementId",),
+    verified=True,
     description="Artistic achievements (arts-api)",
 )
+
+#: ``patentType`` of a patents-api record → path of its detail endpoint.
+PATENT_TYPES: dict[str, str] = {
+    "INVENTION_TYPE": "patents-api/patents/invention",
+    "UTILITY_MODEL_TYPE": "patents-api/patents/utility-model",
+    "PLANT_TYPE": "patents-api/patents/plant",
+}
 
 #: All known resources by :attr:`Resource.name`.
 RESOURCES: dict[str, Resource] = {
