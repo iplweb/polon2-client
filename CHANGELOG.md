@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — 2026-12-11
+
+- `institutions()` (and `polon2 login` / `polon2 institutions`): read the
+  list from `content`, the format production returns for
+  `Accept: application/json`. 0.1.0 reported "no active role in any
+  institution" for every account.
+
 ## 0.1.0 — 2026-12-11
 
 - First release, extracted from the `polon_api` app of

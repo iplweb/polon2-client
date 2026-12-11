@@ -12,7 +12,7 @@ Quick start::
         ...
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .auth import (  # noqa: E402
     CLIENT_ID,

@@ -344,7 +344,17 @@ class PolonClient:
             "users-api/auth/institutionsWhereUserHasActiveRoles", institution=False
         )
         if isinstance(data, dict):
-            items = (data.get("_embedded") or {}).get("institutionDataResources", [])
+            # Production answers with a plain ``content`` list for
+            # ``Accept: application/json``; HAL clients get
+            # ``_embedded.institutionDataResources``. Accept both.
+            if "content" in data:
+                items = data["content"]
+            else:
+                items = (data.get("_embedded") or {}).get(
+                    "institutionDataResources", []
+                )
+            if not isinstance(items, list):
+                raise PolonFormatError("Unexpected response with the institution list.")
         elif isinstance(data, list):
             items = data
         else:

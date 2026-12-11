@@ -162,6 +162,28 @@ def test_institutions_without_institution_header():
     assert api["url"].endswith("users-api/auth/institutionsWhereUserHasActiveRoles")
 
 
+def test_institutions_content_format():
+    """Production (Accept: application/json) returns the list in ``content``."""
+    s = FakeSession(
+        token_response(),
+        FakeResponse(
+            200,
+            {
+                "content": [
+                    {"institutionId": INSTITUTION, "name": "Test University"},
+                    {"institutionId": "other-uuid", "name": "Other University"},
+                ],
+                "fallbackType": None,
+                "fullType": None,
+            },
+        ),
+    )
+    assert _client(s, institution=None).institutions() == [
+        Institution(INSTITUTION, "Test University"),
+        Institution("other-uuid", "Other University"),
+    ]
+
+
 def test_permissions_without_institution_header():
     s = FakeSession(token_response(), FakeResponse(200, {"roles": []}))
     assert _client(s, institution=None).permissions() == {"roles": []}
