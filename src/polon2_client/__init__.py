@@ -1,0 +1,91 @@
+"""Client for the POL-on 2 API (OPI).
+
+Quick start::
+
+    from polon2_client import PolonClient, login
+
+    token = login("user@example.edu.pl", password, "123456")  # OTP code
+    client = PolonClient(token)
+    (inst,) = client.institutions()
+    client = PolonClient(token, institution=inst.id)
+    for employee in client.employees():
+        ...
+"""
+
+__version__ = "0.1.0"
+
+from .auth import (  # noqa: E402
+    CLIENT_ID,
+    DEFAULT_TIMEOUT,
+    DEMO,
+    ENVIRONMENTS,
+    PROD,
+    TOKEN_URL,
+    Environment,
+    Token,
+    get_environment,
+    login,
+    refresh,
+)
+from .client import (  # noqa: E402
+    DEFAULT_PAGE_SIZE,
+    Institution,
+    Page,
+    PolonClient,
+    parse_page,
+)
+from .exceptions import (  # noqa: E402
+    PolonConnectionError,
+    PolonError,
+    PolonFormatError,
+    PolonHTTPError,
+    PolonLoginError,
+    PolonPermissionError,
+    PolonReloginRequired,
+)
+from .identity import IDENTITY_KEYS, strip_identity_data  # noqa: E402
+from .resources import (  # noqa: E402
+    ARTISTIC_ACHIEVEMENTS,
+    EMPLOYEES,
+    PATENTS,
+    PROJECTS,
+    RESOURCES,
+    Resource,
+    get_resource,
+)
+
+__all__ = [
+    "ARTISTIC_ACHIEVEMENTS",
+    "CLIENT_ID",
+    "DEFAULT_PAGE_SIZE",
+    "DEFAULT_TIMEOUT",
+    "DEMO",
+    "EMPLOYEES",
+    "ENVIRONMENTS",
+    "IDENTITY_KEYS",
+    "PATENTS",
+    "PROD",
+    "PROJECTS",
+    "RESOURCES",
+    "TOKEN_URL",
+    "Environment",
+    "Institution",
+    "Page",
+    "PolonClient",
+    "PolonConnectionError",
+    "PolonError",
+    "PolonFormatError",
+    "PolonHTTPError",
+    "PolonLoginError",
+    "PolonPermissionError",
+    "PolonReloginRequired",
+    "Resource",
+    "Token",
+    "__version__",
+    "get_environment",
+    "get_resource",
+    "login",
+    "parse_page",
+    "refresh",
+    "strip_identity_data",
+]

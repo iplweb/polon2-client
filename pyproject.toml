@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "polon2-client"
+dynamic = ["version"]
+description = "Client for the POL-on 2 API (Polish higher-education and science information system, OPI): login with OTP, token refresh, paging, employees/projects/patents/artistic achievements."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Michał Pasternak", email = "michal.dtz@gmail.com" }]
+keywords = ["polon", "pol-on", "opi", "api", "client", "higher education", "poland"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Natural Language :: Polish",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = ["requests>=2.28"]
+
+[project.scripts]
+polon2 = "polon2_client.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/iplweb/polon2-client"
+Repository = "https://github.com/iplweb/polon2-client"
+Issues = "https://github.com/iplweb/polon2-client/issues"
+Changelog = "https://github.com/iplweb/polon2-client/blob/main/CHANGELOG.md"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.version]
+path = "src/polon2_client/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
