@@ -179,10 +179,10 @@ Releases use PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/
 (`.github/workflows/publish.yml`): no API token is stored anywhere.
 
 - Dry run: Actions → *Publish* → *Run workflow*, tag `vX.Y.Z`, target `testpypi`.
-- Release: bump `version` in `pyproject.toml`, update `CHANGELOG.md`, then
+- Release: bump `__version__` in `src/polon2_client/__init__.py`, update `CHANGELOG.md`, then
   `git tag vX.Y.Z && git push origin vX.Y.Z` — the tag publishes to PyPI.
 
-The workflow fails if the tag does not match the version in `pyproject.toml`.
+The workflow fails if the tag does not match `__version__`.
 
 ## Po polsku
 

@@ -34,11 +34,11 @@ jobs:
           ref: ${{ github.event.inputs.tag || github.ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Check that the tag matches the package version
+      - name: Check that the tag matches __version__
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          VERSION=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          VERSION=$(grep -m1 '^__version__' src/polon2_client/__init__.py | cut -d'"' -f2)
           test "v$VERSION" = "$TAG" || { echo "::error::tag $TAG != version $VERSION"; exit 1; }
       - name: Run tests
         run: uv run --isolated --with pytest --with-editable . pytest -q -p no:cacheprovider
