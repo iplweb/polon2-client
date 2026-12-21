@@ -16,15 +16,35 @@ def tok(name):
 
 
 class FakeResponse:
-    def __init__(self, status_code=200, data=None, text=None):
-        self.status_code = status_code
-        self._data = data
-        self.text = text if text is not None else json.dumps(data)
+    """A streamed ``requests.Response`` stand-in.
 
-    def json(self):
-        if self._data is None:
-            raise ValueError("no JSON")
-        return self._data
+    The body is ``text`` (or ``data`` as JSON); ``chunks`` gives the body as
+    an iterable of byte chunks instead (e.g. an endless generator).
+    ``headers`` are sent as given — no ``Content-Length`` unless asked for.
+    """
+
+    def __init__(
+        self, status_code=200, data=None, text=None, *, chunks=None, headers=None
+    ):
+        self.status_code = status_code
+        self.headers = dict(headers or {})
+        self.encoding = "utf-8"
+        self.closed = False
+        self.bytes_read = 0
+        if chunks is not None:
+            self._chunks = chunks
+        else:
+            if text is None:
+                text = json.dumps(data) if data is not None else ""
+            self._chunks = [text.encode("utf-8")]
+
+    def iter_content(self, chunk_size=1):
+        for chunk in self._chunks:
+            self.bytes_read += len(chunk)
+            yield chunk
+
+    def close(self):
+        self.closed = True
 
 
 class FakeSession:

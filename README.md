@@ -83,7 +83,7 @@ for employee in client.employees():
 | `login(username, password, totp, environment="prod", *, session=None, timeout=...) -> Token` | Password + OTP login. |
 | `refresh(refresh_token, environment="prod", *, session=None, timeout=...) -> Token` | New access token (and possibly a new refresh token). |
 | `Token` | Frozen dataclass: `access_token`, `refresh_token`, `expires_at`, `refresh_expires_at` (aware UTC, may be `None`), `environment`; `to_dict()` / `from_dict()`; secrets hidden from `repr()`. |
-| `PolonClient(token, institution=None, *, environment=None, on_token_refresh=None, timeout=(10, 120), session=None)` | `token` is a `Token` or a refresh-token string. |
+| `PolonClient(token, institution=None, *, environment=None, on_token_refresh=None, timeout=(10, 120), session=None, max_response_bytes=32 MiB)` | `token` is a `Token` or a refresh-token string. |
 | `client.get(path, params=None, *, institution=True)` | Raw JSON. HTTP 401 → refresh and retry once. |
 | `client.paginate(path_or_resource, params=None, *, page_size=100)` | Iterator of `Page(items, number, total_pages, total_items)`. |
 | `client.iter_items(...)`, `client.records(name)`, `client.count(path_or_resource)` | Records one by one; record count. |
@@ -126,7 +126,18 @@ PolonError
 ├── PolonHTTPError         HTTP error (.status_code, .url, .body)
 │   └── PolonPermissionError   401/403: no role in the module / institution
 └── PolonFormatError       unexpected response structure
+    └── PolonResponseTooLarge  response over the size limit (.url, .limit, .size)
 ```
+
+Responses are read in chunks with a size limit, so a broken or hostile
+server cannot exhaust memory: 64 KiB for the MCL OPI token endpoint
+(`MAX_TOKEN_RESPONSE_BYTES`) and 32 MiB per API response
+(`PolonClient(max_response_bytes=...)`, default
+`DEFAULT_MAX_RESPONSE_BYTES`; a page of 1000 employees is well below
+that). A too-large `Content-Length` is refused before reading.
+Server text quoted in exceptions (`PolonLoginError.description`,
+`PolonHTTPError.body`, message snippets) has control characters replaced
+with spaces and is cut to 300 / 2000 characters.
 
 `ValueError` is raised for programming errors (unknown environment or
 resource, an institution request without `institution=`).
