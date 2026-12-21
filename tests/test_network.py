@@ -69,6 +69,16 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass  # the client hung up — expected for the bombs
 
+    def _trickle(self, first, piece):
+        try:
+            self.wfile.write(first)
+            for _ in range(400):  # at most ~20 s, then give up
+                self.wfile.write(piece)
+                self.wfile.flush()
+                time.sleep(0.05)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client hung up — what the test wants
+
     def do_POST(self):
         self._record()
         if self.path == "/token-307":
@@ -104,6 +114,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 time.sleep(0.05)
             self.wfile.write(b"0\r\n\r\n")
+        elif self.path.startswith("/gzip-nothing"):
+            # Valid gzip that never decompresses to anything: a header, then
+            # empty deflate blocks for ever.
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            gzip_header = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
+            self._trickle(gzip_header, b"\0\0\0\xff\xff")
+        elif self.path.startswith("/chunk-ext"):
+            # A chunk-size line that never ends (a trickled chunk extension).
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self._trickle(b"1;", b"a")
         elif self.path.startswith("/drip"):
             self.send_response(200)
             self.send_header("Content-Length", "1000000")
@@ -196,6 +220,16 @@ def test_trickling_body_is_aborted_at_the_deadline(server):
     assert time.monotonic() - start < 3
 
 
+@pytest.mark.parametrize("path", ["gzip-nothing", "chunk-ext"])
+def test_body_blocking_inside_one_read_is_aborted_at_the_deadline(server, path):
+    client = _client(server, timeout=(2, 2), max_read_seconds=0.5)
+    start = time.monotonic()
+    with pytest.raises(PolonConnectionError) as e:
+        client.get(path)
+    assert "longer than 0.5 s" in str(e.value)
+    assert time.monotonic() - start < 3
+
+
 def test_compressed_and_chunked_responses_still_decode(server):
     client = _client(server, timeout=(2, 5))
     assert client.get("ok-deflate") == {"ok": True}
@@ -210,3 +244,11 @@ def test_session_response_hooks_still_run(server):
     with pytest.raises(PolonHTTPError):
         client.get("redirect-bomb")
     assert seen == [200]  # the redirect is refused before later hooks
+
+
+def test_session_response_hook_may_be_a_single_function(server):
+    seen = []
+    client = _client(server, timeout=(2, 5))
+    client.session.hooks["response"] = lambda r, **kw: seen.append(r.status_code)
+    assert client.get("ok-deflate") == {"ok": True}
+    assert seen == [200]

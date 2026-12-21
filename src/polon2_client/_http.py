@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import threading
 import time
 from typing import Any
 
@@ -64,6 +65,37 @@ def _chunks(resp):
         yield chunk
 
 
+class _Watchdog:
+    """Shuts the socket of a response for reading once ``seconds`` have
+    passed, which wakes up a ``recv`` blocked in another thread.
+
+    Checking the clock between chunks is not enough: a single ``read1()`` can
+    block for ever inside urllib3 or ``http.client`` — gzip data that
+    decompresses to nothing (empty deflate blocks), or a chunk-size line
+    trickled in a byte at a time — while every single ``recv`` stays within
+    the read timeout.
+    """
+
+    def __init__(self, resp, seconds: float):
+        self.expired = threading.Event()
+        self._shutdown = getattr(getattr(resp, "raw", None), "shutdown", None)
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self):
+        self.expired.set()
+        if self._shutdown is None:
+            return  # test doubles: the check between chunks has to do
+        try:
+            self._shutdown()
+        except (ValueError, RuntimeError, OSError):
+            pass  # connection already closed or released: nothing to wake up
+
+    def cancel(self):
+        self._timer.cancel()
+
+
 def read_body(resp, url: str, limit: int, max_seconds: float | None = None) -> bytes:
     """Read the body of a streamed response, at most ``limit`` bytes and, if
     ``max_seconds`` is given, for at most that many seconds.
@@ -77,6 +109,14 @@ def read_body(resp, url: str, limit: int, max_seconds: float | None = None) -> b
         reading took longer than ``max_seconds``.
     """
     deadline = None if max_seconds is None else time.monotonic() + max_seconds
+    watchdog = None if max_seconds is None else _Watchdog(resp, max_seconds)
+
+    def too_slow():
+        return PolonConnectionError(
+            f"Reading the response from {url} took longer than "
+            f"{max_seconds:g} s; aborted."
+        )
+
     try:
         length = _content_length(resp)
         if length is not None and length > limit:
@@ -90,16 +130,20 @@ def read_body(resp, url: str, limit: int, max_seconds: float | None = None) -> b
                     raise PolonResponseTooLarge(url, limit)
                 chunks.append(chunk)
                 if deadline is not None and time.monotonic() > deadline:
-                    raise PolonConnectionError(
-                        f"Reading the response from {url} took longer than "
-                        f"{max_seconds:g} s; aborted."
-                    )
-        except (requests.RequestException, urllib3.exceptions.HTTPError) as e:
+                    raise too_slow()
+        except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as e:
+            if watchdog is not None and watchdog.expired.is_set():
+                raise too_slow() from e
             raise PolonConnectionError(
                 f"Connection error while reading the response from {url}: {e}"
             ) from e
+        if watchdog is not None and watchdog.expired.is_set():
+            # The shut socket may look like a normal end of the body.
+            raise too_slow()
         return b"".join(chunks)
     finally:
+        if watchdog is not None:
+            watchdog.cancel()
         resp.close()
 
 
@@ -125,12 +169,16 @@ def send(method, url: str, **kwargs):
     the whole body of a redirect response (to prepare ``Response.next``), so
     a response hook stops it first. Response hooks of the session run after
     it (``requests`` would otherwise replace them with the request's own).
+    Hooks added by ``session.auth`` (e.g. digest auth, which reads the body)
+    run before it — do not set ``auth`` on a session given to this package.
 
     :raises PolonHTTPError: the server answered with a redirect (HTTP 3xx),
     :raises requests.RequestException: network errors (left to the caller).
     """
     session_hooks = getattr(getattr(method, "__self__", None), "hooks", None) or {}
-    hooks = [_refuse_redirects, *session_hooks.get("response", [])]
+    own = session_hooks.get("response") or []
+    # requests accepts a single callable as well as a list.
+    hooks = [_refuse_redirects, *([own] if callable(own) else own)]
     try:
         resp = method(
             url,

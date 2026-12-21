@@ -12,13 +12,19 @@ Hardening against a hostile or broken server (security review).
   or plain HTTP. Any HTTP 3xx now raises `PolonHTTPError`, and its body is
   not read: `requests` reads the body of a redirect whole, after
   decompression and past the 0.3.0 size limits, even with
-  `allow_redirects=False`, so a response hook stops it first.
+  `allow_redirects=False`, so a response hook stops it first. Response
+  hooks of a session passed in (`session=`) still run after it. Do not set
+  `session.auth`: its hooks run before the redirect check.
 - Reading a response body has a total time limit: 30 s for the token
   endpoint (`MAX_TOKEN_READ_SECONDS`) and 300 s per API response (new
   `PolonClient(max_read_seconds=...)`, default `DEFAULT_MAX_READ_SECONDS`).
   The read timeout alone let a server that sends a byte now and then keep a
   request going for days. Bodies are read with urllib3's `read1()`, which
-  returns data as it arrives. Slower raises `PolonConnectionError`.
+  returns data as it arrives, and a watchdog shuts the socket at the
+  deadline. A single read can otherwise block for ever, for example on gzip
+  that decompresses to nothing or a trickled chunk-size line. Slower raises
+  `PolonConnectionError`. The deadline covers the body. The status line and
+  headers are still bounded only by the read timeout per piece of data.
 - Unexpected JSON structure raises `PolonFormatError` instead of
   `RecursionError`, `AttributeError`, `TypeError` or `ValueError`. This
   covers JSON nested deeper than 100 levels (`MAX_JSON_DEPTH`; very deep
@@ -27,6 +33,8 @@ Hardening against a hostile or broken server (security review).
   `total`, `pageSize`) that are not non-negative integers, and token
   responses whose tokens are not non-empty strings or whose `expires_in` /
   `refresh_expires_in` is not an integer in range.
+- A huge `total` in an arts-api page no longer overflows a float
+  (`OverflowError`); the page count is an integer ceiling.
 - Key names quoted in `PolonFormatError` messages are cleaned and bounded
   (at most 20 keys, 300 characters).
 - Requires `urllib3>=2.6` (imported directly now): older urllib3

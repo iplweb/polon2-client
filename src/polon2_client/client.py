@@ -7,7 +7,6 @@ about an institution's data also carry ``institution: <institution UUID>``.
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -149,7 +148,9 @@ def parse_page(response: Any) -> tuple[list, int | None, int | None]:
         pageable = response.get("pageable")
         size = _count(pageable.get("pageSize")) if isinstance(pageable, dict) else None
         if size and total_items is not None:
-            total_pages = math.ceil(total_items / size)
+            # Integer ceiling: ``math.ceil(a / b)`` overflows a float for
+            # huge counts.
+            total_pages = -(-total_items // size)
     return items, total_pages, total_items
 
 

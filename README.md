@@ -138,7 +138,8 @@ that). A too-large `Content-Length` is refused before reading.
 Reading one body may take at most 30 s (token endpoint,
 `MAX_TOKEN_READ_SECONDS`) or 300 s (API, `PolonClient(max_read_seconds=...)`,
 default `DEFAULT_MAX_READ_SECONDS`), however steadily the data trickles in;
-the `timeout` only bounds the wait for the next piece of data.
+the `timeout` only bounds the wait for the next piece of data (and is all
+that bounds the status line and headers).
 Redirects (HTTP 3xx) are never followed — they raise `PolonHTTPError`
 without their body being read — so a password, OTP code or token is never
 sent anywhere but the configured URLs. JSON that is not the expected shape

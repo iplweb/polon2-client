@@ -201,6 +201,14 @@ def test_parse_page_tolerates_odd_but_harmless_values():
         None,
         None,
     )
+    assert parse_page(
+        {"content": [], "total": 10**400, "pageable": {"pageSize": 1}}
+    ) == ([], 10**400, 10**400)
+    assert parse_page({"content": [], "total": 41, "pageable": {"pageSize": 20}}) == (
+        [],
+        3,
+        41,
+    )
     assert parse_page({"content": [], "total": 0, "pageable": {"pageSize": 0}}) == (
         [],
         None,
