@@ -17,7 +17,7 @@ from urllib.parse import quote
 import requests
 
 from . import __version__
-from ._http import body_json, body_text, read_body
+from ._http import body_json, body_text, read_body, send
 from ._text import clean_text
 from .auth import (
     DEFAULT_TIMEOUT,
@@ -60,6 +60,16 @@ DEFAULT_PAGE_SIZE = 100
 #: page of 1000 records (the most the ``polon2`` tool asks for) stays well
 #: under 10 MiB; the default page of 100 records is well under 1 MiB.
 DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+#: Default longest time (seconds) spent reading the body of one API
+#: response. The read timeout only bounds the wait for the *next* piece of
+#: data; this bounds the whole body, however steadily it trickles in.
+DEFAULT_MAX_READ_SECONDS = 300
+
+#: How many key names of an unexpected response go into an error message,
+#: and how long that list may be (characters).
+_KEYS_IN_MESSAGE = 20
+_KEYS_MESSAGE_LIMIT = 300
 
 ACCEPT_HEADER = "application/json, application/hal+json, application/vnd.hal+json"
 USER_AGENT = f"polon2-client/{__version__}"
@@ -110,14 +120,16 @@ def parse_page(response: Any) -> tuple[list, int | None, int | None]:
 
     if "content" in response:
         items = response["content"] or []
+        if not isinstance(items, list):
+            raise PolonFormatError("'content' in the response is not a list.")
     elif "_embedded" in response:
-        lists = [
-            v for v in (response["_embedded"] or {}).values() if isinstance(v, list)
-        ]
+        embedded = response["_embedded"] or {}
+        if not isinstance(embedded, dict):
+            raise PolonFormatError("'_embedded' in the response is not an object.")
+        lists = [v for v in embedded.values() if isinstance(v, list)]
         if len(lists) > 1:
             raise PolonFormatError(
-                "The response has several lists in _embedded: "
-                + ", ".join(sorted(response["_embedded"]))
+                f"The response has several lists in _embedded: {_keys(embedded)}"
             )
         items = lists[0] if lists else []
     elif "page" in response:
@@ -126,18 +138,44 @@ def parse_page(response: Any) -> tuple[list, int | None, int | None]:
     else:
         raise PolonFormatError(
             "The response has no list of records (no 'content' nor "
-            f"'_embedded'); keys: {', '.join(sorted(response))}"
+            f"'_embedded'); keys: {_keys(response)}"
         )
 
     page = response.get("page") if isinstance(response.get("page"), dict) else {}
-    total_pages = page.get("totalPages", response.get("totalPages"))
-    total_items = page.get("totalElements", response.get("totalElements"))
+    total_pages = _count(page.get("totalPages", response.get("totalPages")))
+    total_items = _count(page.get("totalElements", response.get("totalElements")))
     if total_pages is None and "total" in response:
-        total_items = response["total"]
-        size = (response.get("pageable") or {}).get("pageSize")
-        if size:
+        total_items = _count(response["total"])
+        pageable = response.get("pageable")
+        size = _count(pageable.get("pageSize")) if isinstance(pageable, dict) else None
+        if size and total_items is not None:
             total_pages = math.ceil(total_items / size)
     return items, total_pages, total_items
+
+
+def _count(value: Any) -> int | None:
+    """A page or record count from a listing response (``None`` if absent).
+
+    :raises PolonFormatError: not a non-negative integer.
+    """
+    if value is None:
+        return None
+    # bool is an int in Python, but ``true`` is not a count.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise PolonFormatError(
+            f"Expected a non-negative integer count in the response, got "
+            f"{clean_text(repr(value), 50)}."
+        )
+    return value
+
+
+def _keys(data: dict) -> str:
+    """Key names of a response for an error message, bounded and cleaned."""
+    keys = sorted(str(k) for k in data)
+    text = ", ".join(keys[:_KEYS_IN_MESSAGE])
+    if len(keys) > _KEYS_IN_MESSAGE:
+        text += f" (and {len(keys) - _KEYS_IN_MESSAGE} more)"
+    return clean_text(text, _KEYS_MESSAGE_LIMIT)
 
 
 def _id(value: Any) -> str:
@@ -175,7 +213,13 @@ class PolonClient:
         :class:`~polon2_client.PolonResponseTooLarge`. Raise it together
         with ``page_size`` if you fetch very large pages. Token endpoint
         responses have their own, smaller limit
-        (:data:`~polon2_client.auth.MAX_TOKEN_RESPONSE_BYTES`).
+        (:data:`~polon2_client.auth.MAX_TOKEN_RESPONSE_BYTES`),
+    :param max_read_seconds: longest time spent reading one response body,
+        default :data:`DEFAULT_MAX_READ_SECONDS`; slower raises
+        :class:`~polon2_client.PolonConnectionError`.
+
+    Redirects (HTTP 3xx) are not followed: they raise
+    :class:`~polon2_client.PolonHTTPError`.
     """
 
     def __init__(
@@ -188,9 +232,12 @@ class PolonClient:
         timeout=DEFAULT_TIMEOUT,
         session: requests.Session | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        max_read_seconds: float = DEFAULT_MAX_READ_SECONDS,
     ):
         if max_response_bytes <= 0:
             raise ValueError("max_response_bytes must be positive.")
+        if max_read_seconds <= 0:
+            raise ValueError("max_read_seconds must be positive.")
         if isinstance(token, Token):
             self._token: Token | None = token
             self.refresh_token = token.refresh_token
@@ -210,6 +257,7 @@ class PolonClient:
         self.timeout = timeout
         self.session = session or requests.Session()
         self.max_response_bytes = max_response_bytes
+        self.max_read_seconds = max_read_seconds
 
     def __repr__(self):
         return f"<PolonClient {self.environment.name} institution={self.institution}>"
@@ -265,17 +313,25 @@ class PolonClient:
     def _send(self, url, params, with_institution):
         """GET ``url``; returns ``(status code, body bytes, response)``.
 
-        The body is read with :attr:`max_response_bytes` as the limit and the
-        response is closed.
+        The body is read with :attr:`max_response_bytes` and
+        :attr:`max_read_seconds` as the limits and the response is closed.
+
+        :raises PolonHTTPError: the server answered with a redirect (HTTP
+            3xx), which is not followed.
         """
         headers = self._headers(with_institution)
         try:
-            resp = self.session.get(
-                url, params=params, headers=headers, timeout=self.timeout, stream=True
+            resp = send(
+                self.session.get,
+                url,
+                params=params,
+                headers=headers,
+                timeout=self.timeout,
             )
         except requests.RequestException as e:
             raise PolonConnectionError(f"Connection error for {url}: {e}") from e
-        return resp.status_code, read_body(resp, url, self.max_response_bytes), resp
+        body = read_body(resp, url, self.max_response_bytes, self.max_read_seconds)
+        return resp.status_code, body, resp
 
     def get(
         self,

@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import requests
 
-from ._http import body_json, body_text, read_body
+from ._http import body_json, body_text, read_body, send
 from ._text import clean_text
 from .exceptions import (
     PolonConnectionError,
@@ -40,6 +40,13 @@ DEFAULT_TIMEOUT = (10, 120)
 #: response is a few kilobytes (three JWTs); anything much larger is not a
 #: token response.
 MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
+
+#: Longest time (seconds) spent reading the body of a token endpoint
+#: response, however steadily the data trickles in.
+MAX_TOKEN_READ_SECONDS = 30
+
+#: Largest ``expires_in`` / ``refresh_expires_in`` accepted (10 years).
+_MAX_EXPIRES_IN = 10 * 366 * 24 * 3600
 
 #: Maximum length (characters) of server text quoted in error messages.
 _SNIPPET_LIMIT = 300
@@ -139,7 +146,9 @@ class _TokenResponse:
 
     def __init__(self, resp, url):
         self.status_code = resp.status_code
-        self.body = read_body(resp, url, MAX_TOKEN_RESPONSE_BYTES)
+        self.body = read_body(
+            resp, url, MAX_TOKEN_RESPONSE_BYTES, MAX_TOKEN_READ_SECONDS
+        )
         self.text = body_text(self.body, resp)
 
 
@@ -169,22 +178,41 @@ def _oauth_error(resp) -> str:
     return error if isinstance(error, str) else ""
 
 
+def _token_field(data: dict, key: str) -> str:
+    if key not in data:
+        raise PolonFormatError(f"MCL OPI token response has no {key!r} field.")
+    value = data[key]
+    if not isinstance(value, str) or not value:
+        raise PolonFormatError(
+            f"MCL OPI token response: {key!r} is not a non-empty string."
+        )
+    return value
+
+
+def _seconds_field(data: dict, key: str) -> int:
+    """A lifetime in seconds; missing or ``null`` means 0 (unknown)."""
+    value = data.get(key)
+    if value is None:
+        return 0
+    # bool is an int in Python, but ``true`` is not a number of seconds.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PolonFormatError(f"MCL OPI token response: {key!r} is not an integer.")
+    if not 0 <= value <= _MAX_EXPIRES_IN:
+        raise PolonFormatError(f"MCL OPI token response: {key!r} is out of range.")
+    return value
+
+
 def _token_from_response(data, environment: Environment) -> Token:
     now = _now()
     if not isinstance(data, dict):
         raise PolonFormatError("Unexpected response from the MCL OPI token endpoint.")
-    try:
-        access_token = data["access_token"]
-        refresh_token = data["refresh_token"]
-    except KeyError as e:
-        raise PolonFormatError(
-            f"MCL OPI token response has no {e.args[0]!r} field."
-        ) from e
-    refresh_expires_in = int(data.get("refresh_expires_in") or 0)
+    access_token = _token_field(data, "access_token")
+    refresh_token = _token_field(data, "refresh_token")
+    refresh_expires_in = _seconds_field(data, "refresh_expires_in")
     return Token(
         access_token=access_token,
         refresh_token=refresh_token,
-        expires_at=now + timedelta(seconds=int(data.get("expires_in") or 0)),
+        expires_at=now + timedelta(seconds=_seconds_field(data, "expires_in")),
         refresh_expires_at=(
             now + timedelta(seconds=refresh_expires_in) if refresh_expires_in else None
         ),
@@ -196,7 +224,7 @@ def _token_request(form, environment: Environment, session, timeout):
     session = session or requests.Session()
     url = environment.token_url
     try:
-        resp = session.post(url, data=form, timeout=timeout, stream=True)
+        resp = send(session.post, url, data=form, timeout=timeout)
     except requests.RequestException as e:
         raise PolonConnectionError(
             f"Could not connect to the MCL OPI login server: {e}"

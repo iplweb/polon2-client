@@ -14,13 +14,14 @@ Quick start::
 Command line: ``polon2 --help``.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from .auth import (  # noqa: E402
     CLIENT_ID,
     DEFAULT_TIMEOUT,
     DEMO,
     ENVIRONMENTS,
+    MAX_TOKEN_READ_SECONDS,
     MAX_TOKEN_RESPONSE_BYTES,
     PROD,
     TOKEN_URL,
@@ -31,6 +32,7 @@ from .auth import (  # noqa: E402
     refresh,
 )
 from .client import (  # noqa: E402
+    DEFAULT_MAX_READ_SECONDS,
     DEFAULT_MAX_RESPONSE_BYTES,
     DEFAULT_PAGE_SIZE,
     Institution,
@@ -63,6 +65,7 @@ from .resources import (  # noqa: E402
 __all__ = [
     "ARTISTIC_ACHIEVEMENTS",
     "CLIENT_ID",
+    "DEFAULT_MAX_READ_SECONDS",
     "DEFAULT_MAX_RESPONSE_BYTES",
     "DEFAULT_PAGE_SIZE",
     "DEFAULT_TIMEOUT",
@@ -70,6 +73,7 @@ __all__ = [
     "EMPLOYEES",
     "ENVIRONMENTS",
     "IDENTITY_KEYS",
+    "MAX_TOKEN_READ_SECONDS",
     "MAX_TOKEN_RESPONSE_BYTES",
     "PATENTS",
     "PATENT_TYPES",

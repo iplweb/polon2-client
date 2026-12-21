@@ -26,10 +26,15 @@ def clean_text(value, limit: int) -> str:
         return ""
     if not isinstance(value, str):
         value = str(value)
+    # Cut early so that a huge body (up to the response size limit) is not
+    # cleaned character by character only to be thrown away. Collapsing
+    # whitespace can shorten the text, hence the margin.
+    cut = len(value) > limit * 4
+    value = value[: limit * 4]
     value = "".join(
         " " if unicodedata.category(ch) in _UNSAFE_CATEGORIES else ch for ch in value
     )
     value = " ".join(value.split())
-    if len(value) > limit:
+    if cut or len(value) > limit:
         value = value[: max(limit - len(ELLIPSIS), 0)].rstrip() + ELLIPSIS
     return value

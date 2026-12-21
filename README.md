@@ -83,7 +83,7 @@ for employee in client.employees():
 | `login(username, password, totp, environment="prod", *, session=None, timeout=...) -> Token` | Password + OTP login. |
 | `refresh(refresh_token, environment="prod", *, session=None, timeout=...) -> Token` | New access token (and possibly a new refresh token). |
 | `Token` | Frozen dataclass: `access_token`, `refresh_token`, `expires_at`, `refresh_expires_at` (aware UTC, may be `None`), `environment`; `to_dict()` / `from_dict()`; secrets hidden from `repr()`. |
-| `PolonClient(token, institution=None, *, environment=None, on_token_refresh=None, timeout=(10, 120), session=None, max_response_bytes=32 MiB)` | `token` is a `Token` or a refresh-token string. |
+| `PolonClient(token, institution=None, *, environment=None, on_token_refresh=None, timeout=(10, 120), session=None, max_response_bytes=32 MiB, max_read_seconds=300)` | `token` is a `Token` or a refresh-token string. |
 | `client.get(path, params=None, *, institution=True)` | Raw JSON. HTTP 401 → refresh and retry once. |
 | `client.paginate(path_or_resource, params=None, *, page_size=100)` | Iterator of `Page(items, number, total_pages, total_items)`. |
 | `client.iter_items(...)`, `client.records(name)`, `client.count(path_or_resource)` | Records one by one; record count. |
@@ -122,8 +122,8 @@ fetched with `client.get()` / `client.paginate()`.
 PolonError
 ├── PolonLoginError        wrong username / password / OTP (.description)
 ├── PolonReloginRequired   refresh token missing, expired or revoked
-├── PolonConnectionError   network error, timeout, TLS
-├── PolonHTTPError         HTTP error (.status_code, .url, .body)
+├── PolonConnectionError   network error, timeout, TLS, body read too slowly
+├── PolonHTTPError         HTTP error or redirect (.status_code, .url, .body)
 │   └── PolonPermissionError   401/403: no role in the module / institution
 └── PolonFormatError       unexpected response structure
     └── PolonResponseTooLarge  response over the size limit (.url, .limit, .size)
@@ -135,6 +135,15 @@ server cannot exhaust memory: 64 KiB for the MCL OPI token endpoint
 (`PolonClient(max_response_bytes=...)`, default
 `DEFAULT_MAX_RESPONSE_BYTES`; a page of 1000 employees is well below
 that). A too-large `Content-Length` is refused before reading.
+Reading one body may take at most 30 s (token endpoint,
+`MAX_TOKEN_READ_SECONDS`) or 300 s (API, `PolonClient(max_read_seconds=...)`,
+default `DEFAULT_MAX_READ_SECONDS`), however steadily the data trickles in;
+the `timeout` only bounds the wait for the next piece of data.
+Redirects (HTTP 3xx) are never followed — they raise `PolonHTTPError`
+without their body being read — so a password, OTP code or token is never
+sent anywhere but the configured URLs. JSON that is not the expected shape
+(wrong types of tokens, counts or lists, nesting deeper than 100 levels)
+raises `PolonFormatError`.
 Server text quoted in exceptions (`PolonLoginError.description`,
 `PolonHTTPError.body`, message snippets) has control characters replaced
 with spaces and is cut to 300 / 2000 characters.

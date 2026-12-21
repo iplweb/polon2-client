@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.3.1 — 2026-12-21
+
+Hardening against a hostile or broken server (security review).
+
+### Library
+
+- Redirects are no longer followed. On HTTP 307/308 from the token
+  endpoint `requests` would send the login form (password, OTP code) or the
+  refresh token again to wherever `Location` pointed, possibly another host
+  or plain HTTP. Any HTTP 3xx now raises `PolonHTTPError`, and its body is
+  not read: `requests` reads the body of a redirect whole, after
+  decompression and past the 0.3.0 size limits, even with
+  `allow_redirects=False`, so a response hook stops it first.
+- Reading a response body has a total time limit: 30 s for the token
+  endpoint (`MAX_TOKEN_READ_SECONDS`) and 300 s per API response (new
+  `PolonClient(max_read_seconds=...)`, default `DEFAULT_MAX_READ_SECONDS`).
+  The read timeout alone let a server that sends a byte now and then keep a
+  request going for days. Bodies are read with urllib3's `read1()`, which
+  returns data as it arrives. Slower raises `PolonConnectionError`.
+- Unexpected JSON structure raises `PolonFormatError` instead of
+  `RecursionError`, `AttributeError`, `TypeError` or `ValueError`. This
+  covers JSON nested deeper than 100 levels (`MAX_JSON_DEPTH`; very deep
+  JSON broke `json` and `strip_identity_data`), `content` that is not a list,
+  `_embedded` that is not an object, counts (`totalPages`, `totalElements`,
+  `total`, `pageSize`) that are not non-negative integers, and token
+  responses whose tokens are not non-empty strings or whose `expires_in` /
+  `refresh_expires_in` is not an integer in range.
+- Key names quoted in `PolonFormatError` messages are cleaned and bounded
+  (at most 20 keys, 300 characters).
+- Requires `urllib3>=2.6` (imported directly now): older urllib3
+  decompresses a streamed chunk whole (CVE-2025-66471), so a compression
+  bomb could get past the size limit within a single chunk.
+- `clean_text` cuts huge text before cleaning it, so a 32 MiB error body is
+  not processed character by character.
+
 ## 0.3.0 — 2026-12-21
 
 ### Library

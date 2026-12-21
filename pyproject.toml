@@ -28,6 +28,10 @@ classifiers = [
 ]
 dependencies = [
     "requests>=2.28",
+    # Imported directly. 2.6 is the first that decompresses a streamed body
+    # piece by piece (CVE-2025-66471) and whose read1() returns data as it
+    # arrives; older ones let a compression bomb past the size limit.
+    "urllib3>=2.6",
     # Command line tool (`polon2`). Both are already in BPP's lock file.
     "click>=8.1",
     "rich>=13",
