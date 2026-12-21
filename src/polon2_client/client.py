@@ -17,6 +17,8 @@ from urllib.parse import quote
 import requests
 
 from . import __version__
+from ._http import body_json, body_text, read_body
+from ._text import clean_text
 from .auth import (
     DEFAULT_TIMEOUT,
     PROD,
@@ -52,6 +54,12 @@ MAX_PAGES = 10_000
 
 #: Default number of records per page.
 DEFAULT_PAGE_SIZE = 100
+
+#: Default maximum size (bytes) of one API response. The largest responses
+#: are listing pages: an ``employees/find`` record is a few kilobytes, so a
+#: page of 1000 records (the most the ``polon2`` tool asks for) stays well
+#: under 10 MiB; the default page of 100 records is well under 1 MiB.
+DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 ACCEPT_HEADER = "application/json, application/hal+json, application/vnd.hal+json"
 USER_AGENT = f"polon2-client/{__version__}"
@@ -160,7 +168,14 @@ class PolonClient:
         processes or threads at the same time — serialise refreshes (e.g.
         with a lock) and re-read the stored token before refreshing,
     :param timeout: ``requests`` timeout, default ``(10, 120)`` seconds,
-    :param session: a ``requests.Session`` to use (e.g. for retries or tests).
+    :param session: a ``requests.Session`` to use (e.g. for retries or tests),
+    :param max_response_bytes: largest response body (after decompression)
+        the client reads, default :data:`DEFAULT_MAX_RESPONSE_BYTES`
+        (32 MiB); a larger one raises
+        :class:`~polon2_client.PolonResponseTooLarge`. Raise it together
+        with ``page_size`` if you fetch very large pages. Token endpoint
+        responses have their own, smaller limit
+        (:data:`~polon2_client.auth.MAX_TOKEN_RESPONSE_BYTES`).
     """
 
     def __init__(
@@ -172,7 +187,10 @@ class PolonClient:
         on_token_refresh: Callable[[Token], None] | None = None,
         timeout=DEFAULT_TIMEOUT,
         session: requests.Session | None = None,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ):
+        if max_response_bytes <= 0:
+            raise ValueError("max_response_bytes must be positive.")
         if isinstance(token, Token):
             self._token: Token | None = token
             self.refresh_token = token.refresh_token
@@ -191,6 +209,7 @@ class PolonClient:
         self.on_token_refresh = on_token_refresh
         self.timeout = timeout
         self.session = session or requests.Session()
+        self.max_response_bytes = max_response_bytes
 
     def __repr__(self):
         return f"<PolonClient {self.environment.name} institution={self.institution}>"
@@ -244,13 +263,19 @@ class PolonClient:
         return headers
 
     def _send(self, url, params, with_institution):
+        """GET ``url``; returns ``(status code, body bytes, response)``.
+
+        The body is read with :attr:`max_response_bytes` as the limit and the
+        response is closed.
+        """
         headers = self._headers(with_institution)
         try:
-            return self.session.get(
-                url, params=params, headers=headers, timeout=self.timeout
+            resp = self.session.get(
+                url, params=params, headers=headers, timeout=self.timeout, stream=True
             )
         except requests.RequestException as e:
             raise PolonConnectionError(f"Connection error for {url}: {e}") from e
+        return resp.status_code, read_body(resp, url, self.max_response_bytes), resp
 
     def get(
         self,
@@ -270,23 +295,26 @@ class PolonClient:
         :raises PolonHTTPError: other HTTP errors,
         :raises PolonConnectionError: network errors,
         :raises PolonFormatError: the response is not JSON,
+        :raises PolonResponseTooLarge: the response is larger than
+            :attr:`max_response_bytes`,
         :raises PolonReloginRequired: the refresh token is no longer valid.
         """
         url = self.url(path)
-        resp = self._send(url, params, institution)
-        if resp.status_code == 401:
+        status, body, resp = self._send(url, params, institution)
+        if status == 401:
             logger.info("POL-on: HTTP 401 for %s — refreshing the token", url)
             self.refresh()
-            resp = self._send(url, params, institution)
-        if resp.status_code in (401, 403):
-            raise PolonPermissionError(resp.status_code, url, resp.text)
-        if resp.status_code >= 400:
-            raise PolonHTTPError(resp.status_code, url, resp.text)
+            status, body, resp = self._send(url, params, institution)
+        if status in (401, 403):
+            raise PolonPermissionError(status, url, body_text(body, resp))
+        if status >= 400:
+            raise PolonHTTPError(status, url, body_text(body, resp))
         try:
-            return resp.json()
+            return body_json(body)
         except ValueError as e:
+            snippet = clean_text(body_text(body, resp), 200)
             raise PolonFormatError(
-                f"Response from {url} is not valid JSON: {resp.text[:200]}"
+                f"Response from {url} is not valid JSON: {snippet}"
             ) from e
 
     def paginate(

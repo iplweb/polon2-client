@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 
 import requests
 
+from ._http import body_json, body_text, read_body
+from ._text import clean_text
 from .exceptions import (
     PolonConnectionError,
     PolonFormatError,
@@ -33,6 +35,14 @@ TOKEN_URL = "https://mcl.opi.org.pl/auth/realms/OPI/protocol/openid-connect/toke
 
 #: (connect timeout, read timeout) in seconds.
 DEFAULT_TIMEOUT = (10, 120)
+
+#: Maximum size (bytes) of a response from the token endpoint. A token
+#: response is a few kilobytes (three JWTs); anything much larger is not a
+#: token response.
+MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
+
+#: Maximum length (characters) of server text quoted in error messages.
+_SNIPPET_LIMIT = 300
 
 PROD = "prod"
 DEMO = "demo"
@@ -124,22 +134,39 @@ class Token:
         )
 
 
-def _oauth_description(resp) -> str:
+class _TokenResponse:
+    """A token endpoint response with its body already read (bounded)."""
+
+    def __init__(self, resp, url):
+        self.status_code = resp.status_code
+        self.body = read_body(resp, url, MAX_TOKEN_RESPONSE_BYTES)
+        self.text = body_text(self.body, resp)
+
+
+def _oauth_data(resp):
     try:
-        data = resp.json()
+        return body_json(resp.body)
     except ValueError:
-        return resp.text[:300]
-    if not isinstance(data, dict):
-        return str(data)[:300]
-    return data.get("error_description") or data.get("error") or str(data)[:300]
+        return None
+
+
+def _oauth_description(resp) -> str:
+    data = _oauth_data(resp)
+    if data is None:
+        text = resp.text
+    elif isinstance(data, dict):
+        text = data.get("error_description") or data.get("error") or str(data)
+    else:
+        text = str(data)
+    return clean_text(text, _SNIPPET_LIMIT)
 
 
 def _oauth_error(resp) -> str:
-    try:
-        data = resp.json()
-    except ValueError:
+    data = _oauth_data(resp)
+    if not isinstance(data, dict):
         return ""
-    return data.get("error", "") if isinstance(data, dict) else ""
+    error = data.get("error", "")
+    return error if isinstance(error, str) else ""
 
 
 def _token_from_response(data, environment: Environment) -> Token:
@@ -167,17 +194,19 @@ def _token_from_response(data, environment: Environment) -> Token:
 
 def _token_request(form, environment: Environment, session, timeout):
     session = session or requests.Session()
+    url = environment.token_url
     try:
-        return session.post(environment.token_url, data=form, timeout=timeout)
+        resp = session.post(url, data=form, timeout=timeout, stream=True)
     except requests.RequestException as e:
         raise PolonConnectionError(
             f"Could not connect to the MCL OPI login server: {e}"
         ) from e
+    return _TokenResponse(resp, url)
 
 
 def _json(resp, url):
     try:
-        return resp.json()
+        return body_json(resp.body)
     except ValueError as e:
         raise PolonFormatError(f"Response from {url} is not valid JSON.") from e
 
@@ -198,7 +227,9 @@ def login(
 
     :raises PolonLoginError: wrong username, password or OTP code,
     :raises PolonConnectionError: network error,
-    :raises PolonHTTPError: other HTTP error from the login server.
+    :raises PolonHTTPError: other HTTP error from the login server,
+    :raises PolonResponseTooLarge: the response is larger than
+        :data:`MAX_TOKEN_RESPONSE_BYTES`.
     """
     env = get_environment(environment)
     resp = _token_request(

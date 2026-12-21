@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Library
+
+- Responses are no longer read into memory whole: the body is streamed and
+  read up to a limit — 64 KiB for the MCL OPI token endpoint
+  (`MAX_TOKEN_RESPONSE_BYTES`) and 32 MiB per POL-on API response
+  (new `PolonClient(max_response_bytes=...)`, default
+  `DEFAULT_MAX_RESPONSE_BYTES`). A larger body, or a larger
+  `Content-Length`, raises the new `PolonResponseTooLarge` (a
+  `PolonFormatError`) and the connection is closed. A network error while
+  reading the body is a `PolonConnectionError`.
+- Server text in exceptions is cleaned: control and format characters
+  become spaces, whitespace is collapsed, and the text is cut with an
+  ellipsis — `PolonLoginError.description` to 300 characters,
+  `PolonHTTPError.body` to 2000 (500 in the message), other quoted snippets
+  to 200–300. **Behaviour change:** `PolonHTTPError.body` is no longer the
+  raw response body (newlines are gone).
+
 ## 0.2.0 — 2026-12-11
 
 ### Command line — rebuilt
